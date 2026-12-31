@@ -1,7 +1,6 @@
 package com.anas.ufc.data
 
 import android.content.Context
-import com.anas.ufc.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -9,8 +8,6 @@ import java.time.Instant
 interface UfcCacheStore {
     val snapshots: Flow<CacheSnapshot>
     suspend fun snapshot(): CacheSnapshot
-    suspend fun hasRequestBudget(required: Int, limit: Int, now: Instant): Boolean
-    suspend fun reserveRequest(limit: Int, now: Instant): Boolean
     suspend fun reserveApiRequestSlot(nowMillis: Long, spacingMillis: Long): Long
     suspend fun storeSuccess(
         events: List<UfcEvent>,
@@ -19,6 +16,8 @@ interface UfcCacheStore {
         nowMillis: Long,
         status: RefreshStatus,
     )
+    suspend fun storeFightStats(key: String, stats: FightStatistics)
+    suspend fun storeFighterHistory(slug: String, history: FighterHistory)
     suspend fun selectEvent(slug: String)
     suspend fun setStatus(status: RefreshStatus)
 }
@@ -27,6 +26,13 @@ interface UfcRepository {
     val cache: Flow<CacheSnapshot>
     suspend fun snapshot(): CacheSnapshot
     suspend fun refresh(manual: Boolean, requestedEventSlug: String? = null): RefreshOutcome
+    suspend fun fightStats(
+        eventSlug: String,
+        eventId: Int?,
+        fightId: Int,
+        isFinal: Boolean,
+    ): FightStatistics
+    suspend fun fighterHistory(slug: String, page: Int? = null): FighterHistory
     suspend fun selectEvent(slug: String)
     suspend fun setRefreshStatus(status: RefreshStatus)
 }
@@ -34,7 +40,6 @@ interface UfcRepository {
 class UfcRepositoryImpl(
     private val api: UfcApi,
     private val cacheStore: UfcCacheStore,
-    private val apiKeyConfigured: Boolean,
     private val now: () -> Instant = Instant::now,
 ) : UfcRepository {
     override val cache: Flow<CacheSnapshot> = cacheStore.snapshots
@@ -56,22 +61,15 @@ class UfcRepositoryImpl(
             cacheStore.setStatus(RefreshStatus.ALREADY_UP_TO_DATE)
             return RefreshOutcome(skippedForCooldown = true)
         }
-        if (!apiKeyConfigured) throw MissingApiKeyException()
-        val requiredRequests = if (requestedEventSlug == null) 2 else 1
-        if (!cacheStore.hasRequestBudget(requiredRequests, RefreshConfig.monthlyRequestLimit, startedAt)) {
-            cacheStore.setStatus(RefreshStatus.MONTHLY_LIMIT_REACHED)
-            return RefreshOutcome(monthlyLimitReached = true)
-        }
-
         val eventRows: List<EventDto>
         val current = cacheStore.snapshot()
         val detail = if (requestedEventSlug != null) {
             eventRows = current.events.map { it.toEventDto() }
-            callWithBudget { api.event(requestedEventSlug).data }
+            callWithRateLimit { api.event(requestedEventSlug).data }
         } else {
-            val upcomingEvents = callWithBudget { api.events(status = "upcoming", order = "asc").data }
+            val upcomingEvents = callWithRateLimit { api.events(status = "upcoming", order = "asc").data }
             eventRows = if (upcomingEvents.isNotEmpty()) upcomingEvents
-            else callWithBudget { api.events(status = "completed", order = "desc", limit = 1).data }
+            else callWithRateLimit { api.events(status = "completed", order = "desc", limit = 1).data }
             val selected = selectDefaultEvent(eventRows, startedAt.toEpochMilli())
             if (selected == null) {
                 cacheStore.storeSuccess(
@@ -83,59 +81,65 @@ class UfcRepositoryImpl(
                 )
                 return RefreshOutcome()
             }
-            callWithBudget { api.event(selected.slug).data }
+            callWithRateLimit { api.event(selected.slug).data }
         }
 
-        val profiles = current.fighterProfiles.toMutableMap()
-        val fighterRefs = detail.card.flatMap { listOfNotNull(it.fighterA, it.fighterB) }
-            .distinctBy { it.id }
-        var budgetExhausted = false
-        for (fighter in fighterRefs) {
-            val key = fighter.id.toString()
-            if (key in profiles) continue
-            profiles[key] = try {
-                callWithBudget { api.fighter(fighter.slug).data }.toCachedProfile()
-            } catch (_: MonthlyRequestBudgetException) {
-                budgetExhausted = true
-                break
-            }
-        }
-
-        val domainEvent = detail.toDomain(profiles)
+        val domainEvent = detail.toDomain(current.fighterProfiles)
         val summaries = eventRows.map(EventDto::toSummary).toMutableList()
         val detailedIndex = summaries.indexOfFirst { it.slug == domainEvent.slug }
         if (detailedIndex >= 0) summaries[detailedIndex] = domainEvent
         else summaries.add(0, domainEvent)
         cacheStore.storeSuccess(
             events = summaries,
-            profiles = profiles,
+            profiles = current.fighterProfiles,
             selectedEventSlug = domainEvent.slug,
             nowMillis = now().toEpochMilli(),
-            status = if (budgetExhausted) RefreshStatus.MONTHLY_LIMIT_REACHED else RefreshStatus.IDLE,
+            status = RefreshStatus.IDLE,
         )
-        return RefreshOutcome(monthlyLimitReached = budgetExhausted)
+        return RefreshOutcome()
     }
 
-    private suspend fun <T> callWithBudget(call: suspend () -> T): T {
-        val instant = now()
-        if (!cacheStore.hasRequestBudget(1, RefreshConfig.monthlyRequestLimit, instant)) {
-            throw MonthlyRequestBudgetException()
+    override suspend fun fightStats(
+        eventSlug: String,
+        eventId: Int?,
+        fightId: Int,
+        isFinal: Boolean,
+    ): FightStatistics {
+        val key = "$eventSlug#$fightId"
+        cacheStore.snapshot().fightStats[key]?.let { return it }
+        val resolvedEventId = eventId?.takeIf { it > 0 }
+            ?: callWithRateLimit { api.event(eventSlug).data.id }
+        if (resolvedEventId <= 0) throw UfcWebsiteParseException("Could not identify the UFC event for fight stats")
+        val stats = callWithRateLimit {
+            api.fightStats(resolvedEventId, fightId, if (isFinal) "post" else "pre")
         }
+        if (stats.metrics.isNotEmpty()) cacheStore.storeFightStats(key, stats)
+        return stats
+    }
+
+    override suspend fun fighterHistory(slug: String, page: Int?): FighterHistory {
+        val current = cacheStore.snapshot().fighterHistories[slug]
+        if (page == null && current != null) return current
+        val fetched = callWithRateLimit { api.fighterHistory(slug, page ?: 0) }
+        val merged = fetched.copy(
+            bouts = (current?.bouts.orEmpty() + fetched.bouts).distinctBy(FighterBout::id),
+        )
+        cacheStore.storeFighterHistory(slug, merged)
+        return merged
+    }
+
+    private suspend fun <T> callWithRateLimit(call: suspend () -> T): T {
+        val instant = now()
         val waitMillis = cacheStore.reserveApiRequestSlot(
             instant.toEpochMilli(),
             RefreshConfig.apiRequestSpacing.toMillis(),
         )
         if (waitMillis > 0) delay(waitMillis)
-        if (!cacheStore.reserveRequest(RefreshConfig.monthlyRequestLimit, now())) {
-            throw MonthlyRequestBudgetException()
-        }
         return call()
     }
 
     private fun UfcEvent.toEventDto() = EventDto(id, slug, name, startsAt, status)
 }
-
-class MonthlyRequestBudgetException : IllegalStateException()
 
 object UfcRepositoryProvider {
     @Volatile
@@ -147,7 +151,6 @@ object UfcRepositoryProvider {
             UfcRepositoryImpl(
                 api = UfcApiFactory.create(),
                 cacheStore = CacheStore(applicationContext),
-                apiKeyConfigured = BuildConfig.UFCAL_API_KEY.isNotBlank(),
             ).also { instance = it }
         }
     }

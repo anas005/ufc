@@ -70,22 +70,13 @@ class ApiMapperTest {
     @Test
     fun manualCooldownEndsAtConfiguredBoundary() {
         val lastSuccess = 1_000_000L
-        assertTrue(isWithinManualCooldown(lastSuccess, lastSuccess + 9 * 60 * 1000L))
-        assertFalse(isWithinManualCooldown(lastSuccess, lastSuccess + 10 * 60 * 1000L))
+        assertTrue(isWithinManualCooldown(lastSuccess, lastSuccess + 14_000L))
+        assertFalse(isWithinManualCooldown(lastSuccess, lastSuccess + 15_000L))
     }
 
     @Test
-    fun requestCounterRollsOverOnMonthChange() {
-        val now = Instant.parse("2026-12-01T00:00:00Z")
-        assertEquals(0, requestsForCurrentMonth("2026-11", 100, now, ZoneId.of("UTC")))
-        assertEquals(37, requestsForCurrentMonth("2026-12", 37, now, ZoneId.of("UTC")))
-    }
-
-    @Test
-    fun exhaustedBudgetRejectsFurtherRequests() {
-        assertTrue(canMakeRequests(98, 100, 2))
-        assertFalse(canMakeRequests(99, 100, 2))
-        assertFalse(canMakeRequests(100, 100, 1))
+    fun websiteRequestsRespectRobotsCrawlDelay() {
+        assertEquals(java.time.Duration.ofSeconds(15), RefreshConfig.apiRequestSpacing)
     }
 
     @Test

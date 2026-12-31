@@ -8,9 +8,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
-import java.time.Instant
-import java.time.ZoneId
-import java.time.YearMonth
 import kotlin.math.max
 
 private val Context.ufcCacheDataStore by preferencesDataStore(name = "ufc_cache")
@@ -24,32 +21,6 @@ class CacheStore(private val context: Context) : UfcCacheStore {
     }
 
     override suspend fun snapshot(): CacheSnapshot = snapshots.first()
-
-    override suspend fun hasRequestBudget(required: Int, limit: Int, now: Instant): Boolean {
-        val current = snapshot()
-        val count = requestsForCurrentMonth(
-            current.requestMonth,
-            current.requestCount,
-            now,
-        )
-        return canMakeRequests(count, limit, required)
-    }
-
-    override suspend fun reserveRequest(limit: Int, now: Instant): Boolean {
-        var reserved = false
-        val month = YearMonth.from(now.atZone(ZoneId.systemDefault())).toString()
-        context.ufcCacheDataStore.edit { preferences ->
-            val current = preferences[cacheSnapshotKey]?.let(json::decodeFromString) ?: CacheSnapshot()
-            val currentCount = if (current.requestMonth == month) current.requestCount else 0
-            if (currentCount < limit) {
-                preferences[cacheSnapshotKey] = json.encodeToString(
-                    current.copy(requestMonth = month, requestCount = currentCount + 1),
-                )
-                reserved = true
-            }
-        }
-        return reserved
-    }
 
     override suspend fun reserveApiRequestSlot(nowMillis: Long, spacingMillis: Long): Long {
         var delayMillis = 0L
@@ -85,6 +56,24 @@ class CacheStore(private val context: Context) : UfcCacheStore {
         }
     }
 
+    override suspend fun storeFightStats(key: String, stats: FightStatistics) {
+        context.ufcCacheDataStore.edit { preferences ->
+            val current = preferences[cacheSnapshotKey]?.let(json::decodeFromString) ?: CacheSnapshot()
+            preferences[cacheSnapshotKey] = json.encodeToString(
+                current.copy(fightStats = current.fightStats + (key to stats)),
+            )
+        }
+    }
+
+    override suspend fun storeFighterHistory(slug: String, history: FighterHistory) {
+        context.ufcCacheDataStore.edit { preferences ->
+            val current = preferences[cacheSnapshotKey]?.let(json::decodeFromString) ?: CacheSnapshot()
+            preferences[cacheSnapshotKey] = json.encodeToString(
+                current.copy(fighterHistories = current.fighterHistories + (slug to history)),
+            )
+        }
+    }
+
     override suspend fun selectEvent(slug: String) {
         context.ufcCacheDataStore.edit { preferences ->
             val current = preferences[cacheSnapshotKey]?.let(json::decodeFromString) ?: CacheSnapshot()
@@ -99,9 +88,6 @@ class CacheStore(private val context: Context) : UfcCacheStore {
         }
     }
 }
-
-fun canMakeRequests(requestCount: Int, monthlyLimit: Int, required: Int): Boolean =
-    required > 0 && requestCount >= 0 && requestCount + required <= monthlyLimit
 
 fun CacheSnapshot.withFailureStatus(status: RefreshStatus): CacheSnapshot =
     copy(

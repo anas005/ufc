@@ -27,6 +27,7 @@ data class Fighter(
     val imageUrl: String?,
     val credits: List<PhotoCredit> = emptyList(),
     val isWinner: Boolean = false,
+    val slug: String? = null,
 )
 
 @Serializable
@@ -59,6 +60,7 @@ data class UfcEvent(
     val startsAt: String,
     val status: String,
     val card: Map<CardSection, List<Fight>>,
+    val sourceEventId: Int? = null,
 )
 
 @Serializable
@@ -66,6 +68,41 @@ data class CachedFighterProfile(
     val record: String?,
     val imageUrl: String?,
     val credits: List<PhotoCredit>,
+)
+
+@Serializable
+data class FightStatMetric(
+    val key: String,
+    val label: String,
+    val leftValue: String,
+    val rightValue: String,
+    val leftPercent: String? = null,
+    val rightPercent: String? = null,
+)
+
+@Serializable
+data class FightStatistics(
+    val metrics: List<FightStatMetric> = emptyList(),
+)
+
+@Serializable
+data class FighterBout(
+    val id: Int,
+    val eventName: String,
+    val eventSlug: String,
+    val startsAt: String,
+    val opponent: Fighter?,
+    val isWinner: Boolean?,
+    val isFinal: Boolean,
+    val result: FightResult?,
+)
+
+@Serializable
+data class FighterHistory(
+    val fighter: Fighter,
+    val nickname: String?,
+    val bouts: List<FighterBout> = emptyList(),
+    val nextPage: Int? = null,
 )
 
 @Serializable
@@ -78,6 +115,8 @@ data class CacheSnapshot(
     val requestMonth: String = "",
     val requestCount: Int = 0,
     val refreshStatus: RefreshStatus = RefreshStatus.IDLE,
+    val fightStats: Map<String, FightStatistics> = emptyMap(),
+    val fighterHistories: Map<String, FighterHistory> = emptyMap(),
 )
 
 @Serializable

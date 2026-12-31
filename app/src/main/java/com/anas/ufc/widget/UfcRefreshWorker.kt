@@ -14,13 +14,12 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.anas.ufc.data.MissingApiKeyException
-import com.anas.ufc.data.MonthlyRequestBudgetException
 import com.anas.ufc.data.RefreshConfig
 import com.anas.ufc.data.RefreshStatus
+import com.anas.ufc.data.UfcWebsiteHttpException
+import com.anas.ufc.data.UfcWebsiteParseException
 import com.anas.ufc.data.UfcRepositoryProvider
 import kotlinx.serialization.SerializationException
-import retrofit2.HttpException
 import java.io.IOException
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
@@ -37,24 +36,20 @@ class UfcRefreshWorker(context: Context, parameters: WorkerParameters) :
             repository.refresh(manual, requestedEventSlug)
             updateWidget()
             Result.success()
-        } catch (_: MissingApiKeyException) {
-            repository.setRefreshStatus(RefreshStatus.API_KEY_REQUIRED)
+        } catch (error: UfcWebsiteHttpException) {
+            val retryable = error.statusCode == 429 || error.statusCode >= 500
+            repository.setRefreshStatus(if (retryable) RefreshStatus.OFFLINE else RefreshStatus.ERROR)
             updateWidget()
-            Result.failure()
-        } catch (_: MonthlyRequestBudgetException) {
-            repository.setRefreshStatus(RefreshStatus.MONTHLY_LIMIT_REACHED)
-            updateWidget()
-            Result.success()
+            if (retryable) Result.retry() else Result.failure()
         } catch (_: IOException) {
             repository.setRefreshStatus(RefreshStatus.OFFLINE)
             updateWidget()
             Result.retry()
-        } catch (error: HttpException) {
-            val retryable = error.code() == 429 || error.code() >= 500
-            repository.setRefreshStatus(if (retryable) RefreshStatus.OFFLINE else RefreshStatus.ERROR)
-            updateWidget()
-            if (retryable) Result.retry() else Result.failure()
         } catch (_: SerializationException) {
+            repository.setRefreshStatus(RefreshStatus.ERROR)
+            updateWidget()
+            Result.failure()
+        } catch (_: UfcWebsiteParseException) {
             repository.setRefreshStatus(RefreshStatus.ERROR)
             updateWidget()
             Result.failure()

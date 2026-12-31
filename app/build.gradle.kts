@@ -1,18 +1,8 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
 }
-
-val localProperties = Properties().apply {
-    val localPropertiesFile = rootProject.file("local.properties")
-    if (localPropertiesFile.exists()) localPropertiesFile.inputStream().use(::load)
-}
-
-fun quotedBuildConfigValue(value: String): String =
-    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.anas.ufc"
@@ -30,19 +20,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField(
-            "String",
-            "UFCAL_BASE_URL",
-            quotedBuildConfigValue(
-                localProperties.getProperty("UFCAL_BASE_URL", "https://api.ufcalendar.com/")
-                    .trim().trimEnd('/') + "/",
-            ),
-        )
-        buildConfigField(
-            "String",
-            "UFCAL_API_KEY",
-            quotedBuildConfigValue(localProperties.getProperty("UFCAL_API_KEY", "")),
-        )
     }
 
     buildFeatures {
@@ -79,12 +56,10 @@ dependencies {
     implementation(libs.glance.appwidget)
     implementation(libs.glance.material3)
     implementation(libs.work.runtime.ktx)
-    implementation(libs.retrofit)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging.interceptor)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.datastore.preferences)
+    implementation(libs.jsoup)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

@@ -23,7 +23,10 @@ class MainActivity : ComponentActivity() {
             UfcTheme {
                 val viewModel: UfcViewModel = viewModel(factory = UfcViewModelFactory(application))
                 val state by viewModel.state.collectAsStateWithLifecycle()
-                BackHandler(state.showCredits, viewModel::closeCredits)
+                BackHandler(
+                    state.showCredits || state.selectedFighterSlug != null || state.selectedFight != null,
+                    viewModel::closeDetails,
+                )
                 CardScreen(state, viewModel)
             }
         }

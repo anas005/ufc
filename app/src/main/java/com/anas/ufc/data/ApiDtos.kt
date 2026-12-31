@@ -65,6 +65,7 @@ data class FighterRefDto(
     val id: Int = 0,
     val slug: String = "",
     val name: String = "",
+    @SerialName("image_url") val imageUrl: String? = null,
 )
 
 @Serializable

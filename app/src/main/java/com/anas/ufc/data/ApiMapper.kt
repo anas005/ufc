@@ -31,7 +31,15 @@ fun EventDetailDto.toDomain(
             .map { fight -> fight.toDomain(startsAt, profiles) }
             .toList()
     }
-    return UfcEvent(id, slug, title, startsAt, status, mappedCards)
+    return UfcEvent(
+        id = id.takeIf { it > 0 } ?: slug.hashCode(),
+        slug = slug,
+        name = title,
+        startsAt = startsAt,
+        status = status,
+        card = mappedCards,
+        sourceEventId = id.takeIf { it > 0 },
+    )
 }
 
 fun EventDto.toSummary(): UfcEvent = UfcEvent(
@@ -58,9 +66,10 @@ private fun FightDto.toDomain(
             id = it.id,
             name = it.name,
             record = profile?.record,
-            imageUrl = profile?.imageUrl,
+            imageUrl = profile?.imageUrl ?: it.imageUrl,
             credits = profile?.credits.orEmpty(),
             isWinner = winnerId != null && it.id == winnerId,
+            slug = it.slug,
         )
     }
 
